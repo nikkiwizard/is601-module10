@@ -23,6 +23,8 @@ logger = logging.getLogger(__name__)
 
 app = FastAPI()
 
+init_db()
+
 # Setup templates directory
 templates = Jinja2Templates(directory="templates")
 
@@ -75,8 +77,8 @@ async def read_root(request: Request):
 def create_user(user: UserCreate, db: Session = Depends(get_db)):
     try:
         return User.register(db, user)
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))
 
 @app.post("/add", response_model=OperationResponse, responses={400: {"model": ErrorResponse}})
 async def add_route(operation: OperationRequest):
