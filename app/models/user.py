@@ -11,14 +11,28 @@ class User(Base):
     __tablename__ = "users"
 
     id = Column(Integer, primary_key=True, index=True)
+    first_name = Column(String(50), nullable=True)
+    last_name = Column(String(50), nullable=True)
     username = Column(String(50), unique=True, nullable=False, index=True)
     email = Column(String(120), unique=True, nullable=False, index=True)
     password_hash = Column(String(255), nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
 
     @staticmethod
     def hash_password(password: str) -> str:
         return hash_password(password)
+
+    def __init__(self, **kwargs):
+        # Accept 'password' in constructor and hash it into password_hash
+        password = kwargs.pop("password", None)
+
+        # Set simple attributes if they match columns
+        for key, value in kwargs.items():
+            setattr(self, key, value)
+
+        if password is not None:
+            self.password_hash = self.hash_password(password)
 
     def verify_password(self, plain_password: str) -> bool:
         return verify_password(plain_password, self.password_hash)
