@@ -1,74 +1,168 @@
-# tests/e2e/conftest.py
+import logging
+from contextlib import contextmanager
+from typing import Dict, Generator
 
-import subprocess
-import time
 import pytest
-from playwright.sync_api import sync_playwright
-import requests
+from faker import Faker
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
 
-@pytest.fixture(scope='session')
-def fastapi_server():
+from app.config import settings
+from app.database import Base, get_engine, get_sessionmaker
+from app.database_init import init_db, drop_db
+from app.models.user import User
+
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+)
+
+logger = logging.getLogger(__name__)
+
+fake = Faker()
+Faker.seed(12345)
+
+test_engine = get_engine(database_url=settings.DATABASE_URL)
+TestingSessionLocal = get_sessionmaker(engine=test_engine)
+
+
+def create_fake_user() -> Dict[str, str]:
     """
-    Fixture to start the FastAPI server before E2E tests and stop it after tests complete.
+    Generate fake user data for testing.
     """
-    # Start FastAPI app
-    fastapi_process = subprocess.Popen(['python', 'main.py'])
-    
-    # Define the URL to check if the server is up
-    server_url = 'http://127.0.0.1:8000/'
-    
-    # Wait for the server to start by polling the root endpoint
-    timeout = 30  # seconds
-    start_time = time.time()
-    server_up = False
-    
-    print("Starting FastAPI server...")
-    
-    while time.time() - start_time < timeout:
-        try:
-            response = requests.get(server_url)
-            if response.status_code == 200:
-                server_up = True
-                print("FastAPI server is up and running.")
-                break
-        except requests.exceptions.ConnectionError:
-            pass
-        time.sleep(1)
-    
-    if not server_up:
-        fastapi_process.terminate()
-        raise RuntimeError("FastAPI server failed to start within timeout period.")
-    
+    return {
+        "username": fake.unique.user_name(),
+        "email": fake.unique.email(),
+        "password": "TestPass123",
+    }
+
+
+@contextmanager
+def managed_db_session():
+    """
+    Provide a managed database session for tests.
+    """
+    session = TestingSessionLocal()
+
+    try:
+        yield session
+    except SQLAlchemyError as error:
+        logger.error(f"Database error: {error}")
+        session.rollback()
+        raise
+    finally:
+        session.close()
+
+
+@pytest.fixture(scope="session", autouse=True)
+def setup_test_database(request):
+    """
+    Create the test database tables before tests run.
+    Drop the tables after tests finish unless --preserve-db is used.
+    """
+    logger.info("Setting up test database...")
+
+    Base.metadata.drop_all(bind=test_engine)
+    Base.metadata.create_all(bind=test_engine)
+    init_db()
+
     yield
-    
-    # Terminate FastAPI server
-    print("Shutting down FastAPI server...")
-    fastapi_process.terminate()
-    fastapi_process.wait()
-    print("FastAPI server has been terminated.")
 
-@pytest.fixture(scope="session")
-def playwright_instance_fixture():
-    """
-    Fixture to manage Playwright's lifecycle.
-    """
-    with sync_playwright() as p:
-        yield p
+    preserve_db = request.config.getoption("--preserve-db")
 
-@pytest.fixture(scope="session")
-def browser(playwright_instance_fixture):
-    """
-    Fixture to launch a browser instance.
-    """
-    browser = playwright_instance_fixture.chromium.launch(headless=True)
-    yield browser
-    browser.close()
+    if preserve_db:
+        logger.info("Skipping database cleanup because --preserve-db was used.")
+    else:
+        logger.info("Cleaning up test database...")
+        drop_db()
 
-@pytest.fixture(scope="function")
-def page(browser):
+
+@pytest.fixture
+def db_session(request) -> Generator[Session, None, None]:
     """
-    Fixture to create a new page for each test.
+    Provide a clean database session for each test.
     """
-    page = browser.new_page()
-    yield page
-    page.close()
+    session = TestingSessionLocal()
+
+    try:
+        yield session
+    finally:
+        preserve_db = request.config.getoption("--preserve-db")
+
+        if not preserve_db:
+            for table in reversed(Base.metadata.sorted_tables):
+                session.execute(table.delete())
+            session.commit()
+
+        session.close()
+
+
+@pytest.fixture
+def fake_user_data() -> Dict[str, str]:
+    """
+    Provide fake user data.
+    """
+    return create_fake_user()
+
+
+@pytest.fixture
+def test_user(db_session: Session) -> User:
+    """
+    Create and return one test user.
+    """
+    user_data = create_fake_user()
+    user = User.register(db_session, user_data)
+
+    db_session.commit()
+    db_session.refresh(user)
+
+    return user
+
+
+@pytest.fixture
+def seed_users(db_session: Session, request):
+    """
+    Create multiple users for testing.
+    """
+    try:
+        number_of_users = request.param
+    except AttributeError:
+        number_of_users = 5
+
+    users = []
+
+    for _ in range(number_of_users):
+        user_data = create_fake_user()
+        user = User.register(db_session, user_data)
+        users.append(user)
+
+    db_session.commit()
+
+    return users
+
+
+def pytest_addoption(parser):
+    parser.addoption(
+        "--preserve-db",
+        action="store_true",
+        default=False,
+        help="Keep test database after tests.",
+    )
+
+    parser.addoption(
+        "--run-slow",
+        action="store_true",
+        default=False,
+        help="Run tests marked as slow.",
+    )
+
+
+def pytest_collection_modifyitems(config, items):
+    if not config.getoption("--run-slow"):
+        skip_slow = pytest.mark.skip(reason="use --run-slow to run")
+
+        for item in items:
+            if "slow" in item.keywords:
+                item.add_marker(skip_slow)
