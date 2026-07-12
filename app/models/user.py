@@ -1,11 +1,11 @@
 from datetime import datetime
-from sqlalchemy import Column, Integer, String, DateTime
-from passlib.context import CryptContext
 
+from sqlalchemy import Column, DateTime, Integer, String
+from sqlalchemy.exc import IntegrityError
+
+from app.auth.security import hash_password, verify_password
 from app.database import Base
 from app.schemas.base import UserCreate
-
-pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
 
 class User(Base):
@@ -17,12 +17,8 @@ class User(Base):
     password_hash = Column(String(255), nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
-    @staticmethod
-    def hash_password(password: str) -> str:
-        return pwd_context.hash(password)
-
     def verify_password(self, plain_password: str) -> bool:
-        return pwd_context.verify(plain_password, self.password_hash)
+        return verify_password(plain_password, self.password_hash)
 
     @classmethod
     def register(cls, db, user_data: UserCreate):
@@ -36,11 +32,14 @@ class User(Base):
         new_user = cls(
             username=user_data.username,
             email=str(user_data.email),
-            password_hash=cls.hash_password(user_data.password),
+            password_hash=hash_password(user_data.password),
         )
 
-        db.add(new_user)
-        db.commit()
-        db.refresh(new_user)
-
-        return new_user
+        try:
+            db.add(new_user)
+            db.commit()
+            db.refresh(new_user)
+            return new_user
+        except IntegrityError:
+            db.rollback()
+            raise ValueError("Username or email already exists")
