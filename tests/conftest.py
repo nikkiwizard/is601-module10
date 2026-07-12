@@ -1,17 +1,21 @@
+import subprocess
+import time
 import logging
+from typing import Generator, Dict, List
 from contextlib import contextmanager
-from typing import Dict, Generator
 
 import pytest
+import requests
 from faker import Faker
-from sqlalchemy import text
-from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import Session
+from playwright.sync_api import sync_playwright, Browser, Page
+from sqlalchemy import create_engine, text
+from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.exc import SQLAlchemyError, IntegrityError
 
-from app.config import settings
 from app.database import Base, get_engine, get_sessionmaker
-from app.database_init import init_db, drop_db
 from app.models.user import User
+from app.config import settings
+from app.database_init import init_db, drop_db
 
 
 logging.basicConfig(

@@ -4,6 +4,7 @@ passlib[bcrypt]==1.7.4
 email-validator==2.2.0
 pydantic-settings==2.7.1
 python-dotenv==1.0.1
+Faker==33.1.0
 annotated-types==0.7.0
 anyio==4.6.2.post1
 astroid==3.3.5
