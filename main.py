@@ -9,6 +9,14 @@ from app.operations import add, subtract, multiply, divide  # Ensure correct imp
 import uvicorn
 import logging
 
+from fastapi import Depends, HTTPException
+from sqlalchemy.orm import Session
+
+from app.database import get_db
+from app.models.user import User
+from app.schemas.base import UserCreate
+from app.schemas.user import UserRead
+
 # Setup logging
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -62,6 +70,13 @@ async def read_root(request: Request):
     Serve the index.html template.
     """
     return templates.TemplateResponse("index.html", {"request": request})
+
+@app.post("/users", response_model=UserRead, status_code=201)
+def create_user(user: UserCreate, db: Session = Depends(get_db)):
+    try:
+        return User.register(db, user)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
 @app.post("/add", response_model=OperationResponse, responses={400: {"model": ErrorResponse}})
 async def add_route(operation: OperationRequest):
