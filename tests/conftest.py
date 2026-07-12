@@ -1,9 +1,13 @@
 import logging
+import subprocess
+import time
 from contextlib import contextmanager
 from typing import Dict, Generator, List
 
 import pytest
+import requests
 from faker import Faker
+from playwright.sync_api import Browser, sync_playwright
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -114,6 +118,80 @@ def seed_users(db_session: Session, request) -> List[User]:
     db_session.commit()
 
     return users
+
+
+def wait_for_server(url: str, timeout: int = 30) -> bool:
+    start_time = time.time()
+
+    while time.time() - start_time < timeout:
+        try:
+            response = requests.get(url)
+            if response.status_code == 200:
+                return True
+        except requests.exceptions.ConnectionError:
+            pass
+
+        time.sleep(1)
+
+    return False
+
+
+class ServerStartupError(Exception):
+    pass
+
+
+@pytest.fixture(scope="session")
+def fastapi_server():
+    server_url = "http://127.0.0.1:8000"
+
+    process = subprocess.Popen(
+        ["python", "main.py"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+
+    try:
+        if not wait_for_server(server_url, timeout=30):
+            raise ServerStartupError("Failed to start test server")
+
+        yield
+    finally:
+        process.terminate()
+
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+
+
+@pytest.fixture(scope="session")
+def browser_context():
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(
+            headless=True,
+            args=["--no-sandbox", "--disable-dev-shm-usage"],
+        )
+
+        try:
+            yield browser
+        finally:
+            browser.close()
+
+
+@pytest.fixture
+def page(browser_context: Browser):
+    context = browser_context.new_context(
+        viewport={"width": 1920, "height": 1080},
+        ignore_https_errors=True,
+    )
+
+    page = context.new_page()
+
+    try:
+        yield page
+    finally:
+        page.close()
+        context.close()
 
 
 def pytest_addoption(parser):
