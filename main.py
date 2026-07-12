@@ -23,8 +23,6 @@ logger = logging.getLogger(__name__)
 
 app = FastAPI()
 
-init_db()
-
 # Setup templates directory
 templates = Jinja2Templates(directory="templates")
 
